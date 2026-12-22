@@ -4,6 +4,7 @@ import { fmt, floors, managers, presets } from './data'
 import { axe, bolt, coin, layers, logo, mini, stack, trophy } from './icons'
 import { Sounds } from './audio'
 import { Game } from './game'
+import { strengths, type HeadTrack } from './headTrack'
 
 declare global {
   interface Window {
@@ -13,6 +14,9 @@ declare global {
       triggerPickaxe: () => void
       setManagersModalOpen: (open: boolean) => void
       setHudVisible: (visible: boolean) => void
+      setHeadTrackPreview: (x: number, y: number, z: number) => void
+      setHeadTrackEnabled: (enabled: boolean) => void
+      getHeadTrackState: () => HeadTrack['state']
     }
   }
 }
@@ -43,6 +47,22 @@ export function hud(game: Game, world: World) {
     </div>
     <nav class="presets" aria-label="Camera presets">
       ${presets.map(([id, label, icon], i) => `<button data-camera="${id}" class="${!i ? 'selected' : ''}" aria-label="${label}" title="${label}">${mini(icon)}<span>${label}</span></button>`).join('')}
+      <button id="head-toggle" aria-label="Head Track 3D" title="Head Track 3D · Use camera" aria-pressed="false" aria-controls="head-controls">
+        ${mini('head')}<span>Head Track 3D</span>
+      </button>
+      <section id="head-controls" aria-label="Head Track 3D" hidden>
+        <div class="head-header">
+          <span id="head-status" role="status"></span>
+          <button id="head-off" aria-label="Turn off Head Track 3D" title="Turn off Head Track 3D">${mini('close')}</button>
+        </div>
+        <div class="head-options" hidden>
+          <button id="head-pip" aria-label="Camera preview" title="Hide camera preview" aria-pressed="true">${mini('eye')}</button>
+          <button id="head-center" title="Set current head position as center">${mini('focus')} Recenter</button>
+          <div class="head-depth" role="group" aria-label="Depth">
+            ${Object.keys(strengths).map((s) => `<button data-depth="${s}" title="${s} depth" aria-pressed="${s === 'Normal'}">${s}</button>`).join('')}
+          </div>
+        </div>
+      </section>
     </nav>
     <div class="side">
       <button class="floors panel-button"><div>${layers}</div><span>Floors</span><b>!</b></button>
@@ -66,6 +86,26 @@ export function hud(game: Game, world: World) {
   const drawer = get('.drawer'),
     shade = get('.shade'),
     audioBtn = get('#audio')
+  const head = world.head
+  const toggle = get('#head-toggle')
+  const strip = get('#head-controls')
+  const status = get('#head-status')
+  const pip = get('#head-pip')
+  const recenter = get('#head-center') as HTMLButtonElement
+  pip.append(head.video)
+  head.onChange = () => {
+    const tracking = head.status === 'Tracking'
+    toggle.setAttribute('aria-pressed', String(head.enabled))
+    toggle.title = head.enabled ? 'Turn off Head Track 3D' : 'Head Track 3D · Use camera'
+    strip.hidden = !head.enabled
+    status.textContent = head.simulated ? 'Simulated' : head.status
+    status.classList.toggle('live', tracking)
+    status.classList.toggle('error', !head.active && head.status !== 'Starting camera…')
+    get('.head-options').hidden = !head.active
+    pip.hidden = head.simulated
+    recenter.disabled = !tracking
+  }
+  window.addEventListener('pagehide', () => head.setEnabled(false))
   let visible = true,
     toastTimer = 0
   game.toast = (message) => {
@@ -162,6 +202,21 @@ export function hud(game: Game, world: World) {
     if (!btn) return
     const data = btn.dataset
     if (data.camera) world.setCameraPreset(data.camera)
+    if (btn === toggle) head.setEnabled(!head.enabled)
+    if (btn.id === 'head-off') {
+      head.setEnabled(false)
+      toggle.focus({ preventScroll: true })
+    }
+    if (btn === pip) {
+      const show = pip.getAttribute('aria-pressed') !== 'true'
+      pip.setAttribute('aria-pressed', String(show))
+      pip.title = show ? 'Hide camera preview' : 'Show camera preview'
+    }
+    if (btn === recenter) head.recenter()
+    if (data.depth) {
+      head.strength = data.depth as keyof typeof strengths
+      strip.querySelectorAll('[data-depth]').forEach((el) => el.setAttribute('aria-pressed', String(el === btn)))
+    }
     if (btn.id === 'hide') showHud(false)
     if (btn.id === 'audio') {
       audio.toggle()
@@ -215,11 +270,13 @@ export function hud(game: Game, world: World) {
   window.addEventListener('keydown', (e) => {
     if (e.code === 'KeyH' && !e.repeat) showHud(!visible)
     if (e.key === 'Escape') {
+      if (visible && drawer.hidden && shade.hidden && head.enabled) head.setEnabled(false)
       modal(false)
       showFloors(false)
       showHud(true)
     }
-    if (e.code === 'Space' && shade.hidden && e.target !== select) {
+    const headControl = e.target === toggle || (e.target instanceof Node && strip.contains(e.target))
+    if (e.code === 'Space' && shade.hidden && e.target !== select && !headControl) {
       e.preventDefault()
       if (!e.repeat) pick()
     }
@@ -261,6 +318,9 @@ export function hud(game: Game, world: World) {
       modal(b)
     },
     setHudVisible: showHud,
+    setHeadTrackPreview: (x, y, z) => head.setPreview(x, y, z),
+    setHeadTrackEnabled: (enabled) => head.setEnabled(enabled),
+    getHeadTrackState: () => head.state,
   }
   const balance = get('#balance'),
     income = get('#income'),

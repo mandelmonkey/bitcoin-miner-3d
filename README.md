@@ -29,6 +29,14 @@ Run `npm run build` to type-check and bundle, then `npm run preview` to serve th
 
 X2 Income stays active until toggled off. Power Surge triples coin speed for 12 seconds. Replaced managers can be reassigned for free. The first tap or keypress enables the Web Audio synthesizer.
 
+## Head Track 3D
+
+On localhost or HTTPS, select **Head Track 3D** (the framed head in the camera presets) and allow camera access. The first face sets the center. Move left or right to peek around the mine, raise your head to look down, or lean closer to zoom. Dragging, zooming and all five presets still work.
+
+Use **Recenter** to change your neutral pose. Choose **Subtle**, **Normal** (default) or **Deep** for the amount of parallax. Tap the mirrored preview to hide or show it. The **×** or the Head Track button stops the camera and restores the orthographic view.
+
+Tracking starts off. After permission, the browser loads MediaPipe Tasks Vision and BlazeFace from jsDelivr and Google Storage. Frames stay on your device. If the detector cannot load, the app tries the browser's face detector, then a less precise skin-tone and motion estimate.
+
 ## Browser console
 
 ```js
@@ -40,11 +48,16 @@ demo.setManagersModalOpen(true)
 demo.setManagersModalOpen(false)
 demo.setHudVisible(false)
 demo.setHudVisible(true)
+demo.setHeadTrackPreview(-0.8, 0, 0) // No camera. Positive x, y, z mean right, up, closer.
+demo.setHeadTrackPreview(0, 0, 0) // Centered, still simulated
+demo.getHeadTrackState() // enabled, simulated, status, offset, strength
+demo.setHeadTrackEnabled(false) // Use true for the webcam
 ```
 
 ## Source guide
 
 - `src/main.ts`, `world.ts`, and `contact.ts` run the animation loop, camera, lighting, and post-processing.
+- `src/headTrack.ts` manages camera access, calibration and smoothing. `faceTracker.ts` loads on demand for face detection.
 - `src/surface.ts`, `mine.ts`, `crew.ts`, and `flow.ts` build and animate the scene.
 - `src/shapes.ts`, `textures.ts`, and `sky.ts` create and batch the models and textures.
 - `src/game.ts` and `data.ts` contain the economy and progression.

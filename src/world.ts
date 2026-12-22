@@ -13,9 +13,50 @@ import { backdrop } from './sky'
 import { floorY, floors, managers, presets } from './data'
 import { contacts, makeDepth } from './contact'
 import { manager } from './crew'
+import { HeadTrack, strengths, type Pose } from './headTrack'
 
 const vec = T.Vector3
 const smooth = (p: number) => p * p * (3 - 2 * p)
+
+// The orbit target lies on the virtual window. A long eye distance keeps
+// the toys close to their orthographic sizes on either side of that plane.
+function windowView(
+  eye: T.PerspectiveCamera,
+  base: T.OrthographicCamera,
+  target: T.Vector3,
+  pose: Pose,
+  strength: number,
+) {
+  const distance = 240
+  const x = distance * 0.26 * pose.x * strength
+  const y = distance * 0.21 * pose.y * strength
+  const lean = pose.z * strength
+  const z = distance * (1 - lean * 0.22)
+  eye.quaternion.copy(base.quaternion)
+  eye.position.set(x, y, z).applyQuaternion(eye.quaternion).add(target)
+  // Keep the same world-space clipping planes and good depth precision.
+  const shift = z - base.position.distanceTo(target)
+  eye.near = base.near + shift
+  eye.far = base.far + shift
+
+  // Unproject the orthographic window, including zoom and drawer view offset.
+  // Lean also crops it slightly so objects at the window itself can zoom.
+  const m = base.projectionMatrixInverse.elements
+  const crop = 1 - lean * 0.12
+  const k = eye.near / z
+  eye.projectionMatrix.makePerspective(
+    ((m[12] - m[0]) * crop - x) * k,
+    ((m[12] + m[0]) * crop - x) * k,
+    ((m[13] + m[5]) * crop - y) * k,
+    ((m[13] - m[5]) * crop - y) * k,
+    eye.near,
+    eye.far,
+  )
+  eye.projectionMatrixInverse.copy(eye.projectionMatrix).invert()
+  eye.updateMatrixWorld()
+  return crop
+}
+
 export function world(game: Game) {
   const canvas = document.querySelector<HTMLCanvasElement>('#world')!
   const renderer = new T.WebGLRenderer({
@@ -30,6 +71,8 @@ export function world(game: Game) {
   renderer.shadowMap.type = T.PCFSoftShadowMap
   const scene = new T.Scene()
   const camera = new T.OrthographicCamera(-1, 1, 0.5, -0.5, 0.1, 135)
+  const head = new HeadTrack()
+  const eye = new T.PerspectiveCamera()
   const sky = backdrop()
   scene.background = sky
   scene.environment = envMap
@@ -61,12 +104,13 @@ export function world(game: Game) {
   track(scene, 1.28, true)
   const levels = floors.map((_, i) => buildFloor(scene, i))
   buildBase(scene)
-  const flow = buildFlow(scene, camera, game, pig)
+  const flow = buildFlow(scene, game, pig)
   levels.forEach((l, i) => l.set(game.levels[i], game.crew[i]))
   const rt = new T.WebGLRenderTarget(1, 1, { type: T.HalfFloatType, samples: 4, depthTexture: makeDepth() })
   const composer = new EffectComposer(renderer, rt)
   const bloom = new UnrealBloomPass(new T.Vector2(1, 1), 0.28, 0.36, 1.14)
-  composer.addPass(new RenderPass(scene, camera))
+  const renderPass = new RenderPass(scene, camera)
+  composer.addPass(renderPass)
   const shade = contacts()
   composer.addPass(shade)
   composer.addPass(bloom)
@@ -176,7 +220,7 @@ export function world(game: Game) {
   }
   function pickFloor(x: number, y: number) {
     const ray = new T.Raycaster()
-    ray.setFromCamera(new T.Vector2((2 * x) / innerWidth - 1, 1 - (2 * y) / innerHeight), camera)
+    ray.setFromCamera(new T.Vector2((2 * x) / innerWidth - 1, 1 - (2 * y) / innerHeight), renderPass.camera)
     if (ray.ray.direction.z > -0.43) return
     const hit = ray.ray.intersectPlane(new T.Plane(new vec(0, 0, 1), -1.51), new vec())
     if (!hit || hit.y > -0.61) return
@@ -248,11 +292,35 @@ export function world(game: Game) {
       : T.MathUtils.smoothstep(-controls.target.y - (1 / camera.zoom - 16) * 0.31, 2, 18)
     sky.offset.y = T.MathUtils.lerp(0.375, 0, deep)
     sky.offset.x = (1 - sky.repeat.x) * 0.5 + Math.sin(controls.getAzimuthalAngle()) * 0.046
+    const pose = head.update(dt)
+    const view = pose ? eye : camera
+    if (renderPass.camera !== view) {
+      renderPass.camera = view
+      // Compile separate depth kernels so the original orthographic math
+      // stays identical and the sample loop has no runtime mode checks.
+      shade.material.defines.PERSPECTIVE_DEPTH = !!pose
+      shade.material.needsUpdate = true
+      if (!pose) {
+        camera.updateProjectionMatrix()
+        camera.updateMatrixWorld()
+      }
+    }
+    let crop = 1
+    if (pose) {
+      const strength = strengths[head.strength]
+      crop = windowView(eye, camera, controls.target, pose, strength)
+      shade.uniforms.clip.value.set(eye.near, eye.far)
+      shade.uniforms.viewHeight.value = 2 / eye.projectionMatrix.elements[5]
+      sky.offset.x -= pose.x * strength * 0.032
+      sky.offset.y -= pose.y * strength * 0.017
+    } else {
+      shade.uniforms.viewHeight.value = 1 / camera.zoom
+    }
     trees.forEach((tree, j) => {
       tree.rotation.z = 0.036 * Math.sin(0.989 * t + j * 1.65)
       tree.rotation.x = 0.022 * Math.sin(1.214 * t + j)
     })
-    const elapsed = flow(dt, window.innerHeight * pixelRatio * camera.zoom, controls.target)
+    const elapsed = flow(dt, window.innerHeight * pixelRatio * camera.zoom / crop, controls.target, renderPass.camera)
     levels.forEach((l) => l.tick(elapsed, dt))
     const active = game.surge > 0
     lamps.forEach((l, i) => {
@@ -264,7 +332,6 @@ export function world(game: Game) {
     rim.color.set(active ? 0x13cbff : 0xfff4ce)
     bloom.strength = active ? 0.382 + 0.042 * Math.cos(t * 5.312) : 0.207
     shade.uniforms.depthTex.value = composer.readBuffer.depthTexture
-    shade.uniforms.viewHeight.value = 1 / camera.zoom
     composer.render()
   }
   let portraits: string[] = []
@@ -293,6 +360,7 @@ export function world(game: Game) {
     return portraits
   }
   return {
+    head,
     render,
     setCameraPreset,
     focusFloor,

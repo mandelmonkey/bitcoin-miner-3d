@@ -12,6 +12,7 @@ export const mini = (id: string) => {
     deep: '<path d="m2 6 10-4 10 4-10 4zM2 11l10 4 10-4M2 16l10 5 10-5"/>',
     pig: '<path d="M4 11c0-4 4-6 8-6l6-2v4l2 3h2v6l-3 1-1 4h-3l-1-3H9l-1 3H5l-1-6v-4q-3 1-3-2M9 8h4M17 11h.2"/>',
     orbit: '<ellipse cx="12" cy="12" rx="6" ry="9"/><path d="M4 8q-6 6 4 8t14-4M18 10l4 1 1 4"/>',
+    head: '<path d="M2 7V5q0-3 3-3h2m10 0h2q3 0 3 3v2m0 10v2q0 3-3 3h-2M7 22H5q-3 0-3-3v-2"/><circle cx="12" cy="9" r="3.5"/><path d="M6 18q1-3.8 6-3.8t6 3.8"/>',
     sound: '<path d="M3 9h4l6-5v16l-6-5H3z" fill="currentColor"/><path d="M16 8q4 4 0 8M19 5q6 7 0 14"/>',
     mute: '<path d="M2 9h4l6-5v16l-6-5H2z" fill="currentColor"/><path d="m16 10 6 6m0-6-6 6"/>',
     eye: '<path d="M2 12c5-10 15-10 20 0-5 10-15 10-20 0Z"/><circle cx="12" cy="12" r="3.1"/>',

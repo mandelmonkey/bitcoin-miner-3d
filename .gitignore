@@ -8,3 +8,7 @@ codex_run.log
 codex_last_message.txt
 PROMPT.md
 ref/
+/headtrack-check/
+codex_headtrack_last.txt
+codex_headtrack_prompt.md
+codex_headtrack_run.log

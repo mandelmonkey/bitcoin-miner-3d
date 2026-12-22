@@ -131,7 +131,7 @@ const horizontal = 4.73,
 const startX = 3.655,
   liftSpeed = 9.77,
   launchX = 1.277
-export function buildFlow(scene: T.Scene, cam: T.OrthographicCamera, game: Game, pig: T.Group) {
+export function buildFlow(scene: T.Scene, game: Game, pig: T.Group) {
   const dust = particles(scene, 320, true),
     burst = particles(scene, 760, false)
   const pickaxe = tool(scene)
@@ -157,7 +157,7 @@ export function buildFlow(scene: T.Scene, cam: T.OrthographicCamera, game: Game,
   for (let i = 0; i < game.open; i++) preload(i)
   const position = new T.Vector3(4.38, 2.93, 0.44)
   let lastPopup = -1
-  function popup(value: number) {
+  function popup(value: number, cam: T.Camera) {
     if (game.time - lastPopup < 0.343) return
     lastPopup = game.time
     const el = document.createElement('b')
@@ -188,7 +188,7 @@ export function buildFlow(scene: T.Scene, cam: T.OrthographicCamera, game: Game,
     strikeTime = -1,
     zap = -1,
     elapsed = 0
-  function tick(dt: number, unit: number, target: T.Vector3) {
+  function tick(dt: number, unit: number, target: T.Vector3, cam: T.Camera) {
     const t = game.time,
       surge = game.surge > 0
     const step = dt * game.speed
@@ -235,7 +235,7 @@ export function buildFlow(scene: T.Scene, cam: T.OrthographicCamera, game: Game,
         scene.remove(g)
         pools[a.i].push(g)
         items.splice(j, 1)
-        popup(game.receive(a.i))
+        popup(game.receive(a.i), cam)
         burst.emit(4.37, 3.02, 0.485, 13, surge)
         jump = 0
         continue
