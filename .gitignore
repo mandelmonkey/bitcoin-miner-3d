@@ -9,6 +9,7 @@ codex_last_message.txt
 PROMPT.md
 ref/
 /headtrack-check/
+/headtrack-fix-check/
 codex_headtrack_last.txt
 codex_headtrack_prompt.md
 codex_headtrack_run.log

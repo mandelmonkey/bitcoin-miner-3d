@@ -52,11 +52,18 @@ export function hud(game: Game, world: World) {
       </button>
       <section id="head-controls" aria-label="Head Track 3D" hidden>
         <div class="head-header">
-          <span id="head-status" role="status"></span>
+          <div id="head-status" role="status">
+            <div><span id="head-message"></span><small id="head-tracker"></small></div>
+          </div>
           <button id="head-off" aria-label="Turn off Head Track 3D" title="Turn off Head Track 3D">${mini('close')}</button>
         </div>
         <div class="head-options" hidden>
-          <button id="head-pip" aria-label="Camera preview" title="Hide camera preview" aria-pressed="true">${mini('eye')}</button>
+          <button id="head-pip" aria-label="Camera preview" title="Hide camera preview" aria-pressed="true">
+            ${mini('eye')}
+            <svg class="head-lock" preserveAspectRatio="xMidYMid slice" aria-hidden="true" hidden>
+              <rect fill="none" stroke="#72ff99" stroke-width="1.25" vector-effect="non-scaling-stroke"/>
+            </svg>
+          </button>
           <button id="head-center" title="Set current head position as center">${mini('focus')} Recenter</button>
           <div class="head-depth" role="group" aria-label="Depth">
             ${Object.keys(strengths).map((s) => `<button data-depth="${s}" title="${s} depth" aria-pressed="${s === 'Normal'}">${s}</button>`).join('')}
@@ -90,15 +97,33 @@ export function hud(game: Game, world: World) {
   const toggle = get('#head-toggle')
   const strip = get('#head-controls')
   const status = get('#head-status')
+  const message = get('#head-message')
+  const tracker = get('#head-tracker')
   const pip = get('#head-pip')
   const recenter = get('#head-center') as HTMLButtonElement
-  pip.append(head.video)
+  const lock = pip.querySelector<SVGSVGElement>('.head-lock')!
+  const box = lock.querySelector('rect')!
+  pip.insertBefore(head.video, lock)
+  // The SVG shares the video's center crop and horizontal mirror.
+  head.video.addEventListener('resize', () => {
+    lock.setAttribute('viewBox', `0 0 ${head.video.videoWidth} ${head.video.videoHeight}`)
+  })
+  head.onFace = (face) => {
+    lock.toggleAttribute('hidden', !face)
+    if (!face) return
+    box.setAttribute('x', String(face.x))
+    box.setAttribute('y', String(face.y))
+    box.setAttribute('width', String(face.width))
+    box.setAttribute('height', String(face.height))
+  }
   head.onChange = () => {
     const tracking = head.status === 'Tracking'
     toggle.setAttribute('aria-pressed', String(head.enabled))
     toggle.title = head.enabled ? 'Turn off Head Track 3D' : 'Head Track 3D · Use camera'
     strip.hidden = !head.enabled
-    status.textContent = head.simulated ? 'Simulated' : head.status
+    message.textContent = head.simulated ? 'Simulated' : head.status
+    tracker.textContent = head.tracker?.delegate ? `MediaPipe · ${head.tracker.delegate}` : head.tracker?.name ?? ''
+    status.title = head.tracker && !head.tracker.delegate ? 'MediaPipe unavailable. Using a fallback detector.' : ''
     status.classList.toggle('live', tracking)
     status.classList.toggle('error', !head.active && head.status !== 'Starting camera…')
     get('.head-options').hidden = !head.active
@@ -270,7 +295,7 @@ export function hud(game: Game, world: World) {
   window.addEventListener('keydown', (e) => {
     if (e.code === 'KeyH' && !e.repeat) showHud(!visible)
     if (e.key === 'Escape') {
-      if (visible && drawer.hidden && shade.hidden && head.enabled) head.setEnabled(false)
+      if (head.enabled) head.setEnabled(false)
       modal(false)
       showFloors(false)
       showHud(true)

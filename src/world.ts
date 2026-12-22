@@ -28,8 +28,8 @@ function windowView(
   strength: number,
 ) {
   const distance = 240
-  const x = distance * 0.26 * pose.x * strength
-  const y = distance * 0.21 * pose.y * strength
+  const x = distance * 0.31 * pose.x * strength
+  const y = distance * 0.24 * pose.y * strength
   const lean = pose.z * strength
   const z = distance * (1 - lean * 0.22)
   eye.quaternion.copy(base.quaternion)

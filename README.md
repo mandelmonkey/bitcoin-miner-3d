@@ -33,9 +33,11 @@ X2 Income stays active until toggled off. Power Surge triples coin speed for 12 
 
 On localhost or HTTPS, select **Head Track 3D** (the framed head in the camera presets) and allow camera access. The first face sets the center. Move left or right to peek around the mine, raise your head to look down, or lean closer to zoom. Dragging, zooming and all five presets still work.
 
-Use **Recenter** to change your neutral pose. Choose **Subtle**, **Normal** (default) or **Deep** for the amount of parallax. Tap the mirrored preview to hide or show it. The **×** or the Head Track button stops the camera and restores the orthographic view.
+Use **Recenter** to change your neutral pose. Choose **Subtle**, **Normal** (default) or **Deep** for the amount of parallax. A green box follows your face in the mirrored preview. Tap the preview to hide or show it. Press Escape, **×** or the Head Track button to stop the camera and restore the orthographic view.
 
-Tracking starts off. After permission, the browser loads MediaPipe Tasks Vision and BlazeFace from jsDelivr and Google Storage. Frames stay on your device. If the detector cannot load, the app tries the browser's face detector, then a less precise skin-tone and motion estimate.
+Tracking starts off. After permission, the browser loads MediaPipe Tasks Vision and BlazeFace from this site. Frames stay on your device. The status strip shows the active detector. MediaPipe tries GPU first, then CPU. If both fail, check the console for warnings. **Native detector** uses the browser's face detector and **Basic tracker** estimates position from skin tone and motion.
+
+When upgrading `@mediapipe/tasks-vision`, replace `public/mediapipe/wasm/` with the installed package's `wasm/` directory so the JS and WASM versions match.
 
 ## Browser console
 
@@ -50,7 +52,7 @@ demo.setHudVisible(false)
 demo.setHudVisible(true)
 demo.setHeadTrackPreview(-0.8, 0, 0) // No camera. Positive x, y, z mean right, up, closer.
 demo.setHeadTrackPreview(0, 0, 0) // Centered, still simulated
-demo.getHeadTrackState() // enabled, simulated, status, offset, strength
+demo.getHeadTrackState() // enabled, simulated, status, tracker, delegate, offset, strength
 demo.setHeadTrackEnabled(false) // Use true for the webcam
 ```
 

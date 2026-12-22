@@ -1,49 +1,44 @@
-import type { Pose } from './headTrack'
+// All detectors report unmirrored pixels in the video's intrinsic coordinate space.
+export type FaceBox = { x: number; y: number; width: number; height: number }
+type Delegate = 'GPU' | 'CPU'
+export type Tracker =
+  | { name: 'MediaPipe'; delegate: Delegate }
+  | { name: 'Native detector' | 'Basic tracker'; delegate?: never }
 
 type Detector = {
-  detect: (video: HTMLVideoElement, now: number) => Pose | null | Promise<Pose | null>
+  detect: (video: HTMLVideoElement) => FaceBox | null | Promise<FaceBox | null>
   close?: () => void
 }
 
-// Camera pixels are unmirrored. The viewer's left is image-right, so it
-// gives negative X. Subtracting log sizes measures the relative change in scale.
-function pose(cx: number, cy: number, size: number): Pose {
-  return { x: (0.5 - cx) * 4, y: (0.5 - cy) * 3.5, z: Math.log(size) * 2.5 }
-}
-
-function bounds(video: HTMLVideoElement, x: number, y: number, w: number, h: number) {
-  const { videoWidth, videoHeight } = video
-  if (!videoWidth || !videoHeight || !(w > 0 && h > 0)) return null
-  return pose((x + w / 2) / videoWidth, (y + h / 2) / videoHeight, Math.sqrt(w * h) / videoHeight)
-}
-
-// Pin the module and its matching WASM together. Only model assets are
-// requested over the network. Inference reads the local video element.
-const vision = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14'
-const model = 'https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite'
-
-async function mediaPipe(signal: AbortSignal): Promise<Detector | undefined> {
-  const { FaceDetector, FilesetResolver } = await import(/* @vite-ignore */ `${vision}/vision_bundle.mjs`)
+async function mediaPipe(signal: AbortSignal, delegate: Delegate): Promise<Detector | undefined> {
+  const { FaceDetector, FilesetResolver } = await import('@mediapipe/tasks-vision')
   if (signal.aborted) return
-  const files = await FilesetResolver.forVisionTasks(`${vision}/wasm`)
+  const files = await FilesetResolver.forVisionTasks(new URL('./mediapipe/wasm', document.baseURI).href)
   if (signal.aborted) return
   const task = await FaceDetector.createFromOptions(files, {
-    baseOptions: { modelAssetPath: model, delegate: 'CPU' },
+    baseOptions: {
+      modelAssetPath: new URL('./mediapipe/blaze_face_short_range.tflite', document.baseURI).href,
+      delegate,
+    },
+    canvas: delegate === 'GPU' ? document.createElement('canvas') : undefined,
     runningMode: 'VIDEO',
-    minDetectionConfidence: 0.55,
+    minDetectionConfidence: 0.35,
   })
+  let lastTs = -1
   return {
-    detect(video, now) {
-      const box = task.detectForVideo(video, now).detections[0]?.boundingBox
-      return box ? bounds(video, box.originX, box.originY, box.width, box.height) : null
-    },
-    close() {
-      try {
-        task.close()
-      } catch {
-        // A WASM failure during inference may already have torn down the task.
+    detect(video) {
+      lastTs = Math.max(lastTs + 1, Math.floor(performance.now()))
+      for (const { boundingBox: box, keypoints = [] } of task.detectForVideo(video, lastTs).detections) {
+        if (!box) continue
+        // At low confidence, patterns can register as faces with the mouth
+        // nearly level with the eyes. Allow a generous margin for head tilt.
+        const [rightEye, leftEye, , mouth] = keypoints
+        if (mouth && (mouth.y - (rightEye.y + leftEye.y) / 2) * video.videoHeight < box.height * 0.18) continue
+        return { x: box.originX, y: box.originY, width: box.width, height: box.height }
       }
+      return null
     },
+    close: () => task.close(),
   }
 }
 
@@ -57,13 +52,12 @@ function nativeDetector(): Detector | undefined {
   const detector = new FaceDetector({ fastMode: true, maxDetectedFaces: 1 })
   return {
     async detect(video) {
-      const box = (await detector.detect(video))[0]?.boundingBox
-      return box ? bounds(video, box.x, box.y, box.width, box.height) : null
+      return (await detector.detect(video))[0]?.boundingBox ?? null
     },
   }
 }
 
-// Last resort for offline browsers without a native detector. Find connected
+// Last resort when both MediaPipe and native detection fail. Find connected
 // regions in a tiny chroma mask. Motion helps choose between regions, but a
 // still face must keep its centroid and size when the viewer stops moving.
 function motionDetector(): Detector {
@@ -87,7 +81,7 @@ function motionDetector(): Detector {
         mask[i] = skin ? (Math.abs(luma - previous[i]) > 14 ? 3 : 1) : 0
         previous[i] = luma
       }
-      let best = 0, result: Pose | null = null
+      let best = 0, result: FaceBox | null = null
       for (let i = 0; i < mask.length; i++) {
         if (!mask[i]) continue
         let count = 0, sx = 0, sy = 0, score = 0
@@ -109,71 +103,67 @@ function motionDetector(): Detector {
         }
         if (count < 50 || count > w * h * 0.52 || score <= best) continue
         best = score
-        result = pose(sx / count / w, sy / count / h, Math.sqrt(count) / h)
+        const size = Math.sqrt(count) / h * video.videoHeight
+        result = {
+          x: sx / count / w * video.videoWidth - size / 2,
+          y: sy / count / h * video.videoHeight - size / 2,
+          width: size,
+          height: size,
+        }
       }
       return result
     },
   }
 }
 
+const trackers: Tracker[] = [
+  { name: 'MediaPipe', delegate: 'GPU' },
+  { name: 'MediaPipe', delegate: 'CPU' },
+  { name: 'Native detector' },
+  { name: 'Basic tracker' },
+]
+
 export async function trackFace(
   video: HTMLVideoElement,
   signal: AbortSignal,
-  receive: (pose: Pose | null) => void,
-  unavailable: () => void,
+  onTracker: (tracker: Tracker | null) => void,
+  receive: (face: FaceBox | null) => void,
 ) {
-  let detector: Detector | undefined
-  let timer = 0
-  const release = () => {
-    clearTimeout(timer)
-    detector?.close?.()
-    detector = undefined
-  }
-  signal.addEventListener('abort', release, { once: true })
-
-  // Fall back even if a CDN is hanging. Dispose of a late WASM task as well.
-  const pending = mediaPipe(signal).catch(() => undefined)
-  const timeout = new Promise<undefined>((resolve) => {
-    timer = window.setTimeout(() => resolve(undefined), 6000)
-    signal.addEventListener('abort', () => resolve(undefined), { once: true })
-  })
-  detector = await Promise.race([pending, timeout])
-  clearTimeout(timer)
-  if (!detector) void pending.then((late) => late?.close?.())
-  if (signal.aborted) return release()
-
-  const fallbacks = [nativeDetector, motionDetector]
-  function fallback() {
-    release()
-    while (!detector && fallbacks.length) {
-      try {
-        detector = fallbacks.shift()!()
-      } catch {
-        // A browser can expose FaceDetector but lack the underlying service.
-      }
-    }
-    if (!detector) unavailable()
-  }
-  if (!detector) fallback()
-  let lastFrame = -1
-  let lastVideoTime = 0
-  async function tick() {
-    if (signal.aborted || !detector) return
-    const now = performance.now()
+  // A slow first download or a frame without a face is not a detector failure.
+  // Retry on CPU even if the GPU failed after initialization.
+  for (const tracker of trackers) {
+    if (signal.aborted) return
+    const label = tracker.delegate ? `MediaPipe (${tracker.delegate})` : tracker.name
+    let detector: Detector | undefined
     try {
-      if (video.readyState >= 2 && video.currentTime !== lastFrame) {
-        lastFrame = video.currentTime
-        lastVideoTime = now
-        const result = await detector.detect(video, now)
-        if (!signal.aborted) receive(result)
-      } else if (now - lastVideoTime > 250) {
-        receive(null)
+      if (tracker.name === 'MediaPipe') detector = await mediaPipe(signal, tracker.delegate)
+      else if (tracker.name === 'Native detector') detector = nativeDetector()
+      else detector = motionDetector()
+      if (signal.aborted || !detector) continue
+      console.info(`[Head Track 3D] ${label} ready`)
+      onTracker(tracker)
+
+      // Limit to one inference at a time and ~30 fps. A live MediaStream can
+      // keep delivering pixels even when currentTime is frozen or rounded.
+      while (!signal.aborted) {
+        const start = performance.now()
+        const face = video.readyState >= 2 && video.videoWidth ? await detector.detect(video) : null
+        if (signal.aborted) return
+        receive(face)
+        const delay = 1000 / 30 - (performance.now() - start)
+        await new Promise((resolve) => setTimeout(resolve, Math.max(0, delay)))
       }
-    } catch {
-      if (!signal.aborted) fallback()
+    } catch (error) {
+      if (signal.aborted) return
+      console.warn(`[Head Track 3D] ${label} failed during ${detector ? 'detection' : 'startup'}`, error)
+      onTracker(null)
+    } finally {
+      // Also release a task whose initialization completed after toggle-off.
+      try {
+        detector?.close?.()
+      } catch (error) {
+        console.warn(`[Head Track 3D] Could not close ${label}`, error)
+      }
     }
-    // One inference in flight at a time, at most ~25 fps.
-    if (!signal.aborted) timer = window.setTimeout(tick, Math.max(0, 40 - (performance.now() - now)))
   }
-  void tick()
 }
